@@ -1,0 +1,79 @@
+parameters:
+  - name: InitiatorType
+    displayName: InitiatorType
+    type: string
+    default: Enrichment
+    values:
+      - Enrichment
+      - ReEnrichment
+
+  - name: Enrichments
+    displayName: Enrichments
+    type: string
+    default: CrossLink-Classification, CourtInfo, Geostamper, Jcite, ModuleIdStamper, CitatorSignals, CAAggregate, AltPubLink, HookInserter, WLCite, RavelLinksInserter, CaseType, RFCtoTRTMT, HNrank, MWOB, Alerts
+
+  - name: environment
+    displayName: environment
+    type: string
+    default: cert
+
+  - name: assetGroup
+    displayName: assetGroup
+    type: string
+    default: staging
+
+  - name: branchFolder
+    displayName: branchFolder
+    type: string
+    default: main
+
+jobs:
+  - job: EnrichmentBuild
+    steps:
+      - task: JenkinsQueueJob@2
+        displayName: 'Enrichment Build job -${{parameters.InitiatorType}}'
+        inputs:
+          serverEndpoint: 'BCS-DevOpsJenkins'
+          jobName: 'HPCCModernization/3355-HPCC-Modernization/Enrichments/Build'
+          isMultibranchJob: true
+          multibranchPipelineBranch: ${{ parameters.branchFolder }}
+          isParameterizedJob: true
+          jobParameters: |
+            InitiatorType = ${{parameters.InitiatorType}}
+            EnrichmentSelection = ALL
+            ENRICHMENTS = ${{ parameters.Enrichments }}
+            productRegion = apac
+            environment = ${{parameters.environment}}
+        name: EnrichmentJenkinsBuildJob
+      - script: echo "##vso[task.setvariable variable=ENRICHMENT_JENKINS_JOB_ID;isOutput=true]$(EnrichmentJenkinsBuildJob.JENKINS_JOB_ID)"
+        name: SetEnrichmentReleaseUnitId
+
+  - job: EnrichmentDeploy
+    dependsOn: EnrichmentBuild
+    variables:
+      ReleaseUnitBuildId: $[ dependencies.EnrichmentBuild.outputs['SetEnrichmentReleaseUnitId.ENRICHMENT_JENKINS_JOB_ID'] ]
+    strategy:
+      matrix:
+        apac:
+          productRegion: apac
+        na1:
+          productRegion: na1
+        cemea1:
+          productRegion: cemea1
+    steps:
+      - task: JenkinsQueueJob@2
+        displayName: 'Enrichment Deploy job -${{parameters.InitiatorType}} $(productRegion)'
+        inputs:
+          serverEndpoint: 'BCS-DevOpsJenkins'
+          jobName: 'HPCCModernization/3355-HPCC-Modernization/Enrichments/Deploy'
+          isMultibranchJob: true
+          multibranchPipelineBranch: ${{ parameters.branchFolder }}
+          isParameterizedJob: true
+          jobParameters: |
+            releaseUnitBuild = $(ReleaseUnitBuildId)
+            assetGroup = ${{ parameters.assetGroup }}
+            productRegion = $(productRegion)
+            environment = ${{parameters.environment}}
+            initiatorType = ${{parameters.InitiatorType}}
+            enrichmentSelection = ${{ parameters.Enrichments }}
+            runFullRegression = true
